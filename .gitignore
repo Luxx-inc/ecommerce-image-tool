@@ -1,0 +1,4 @@
+*_data.json
+*_links.json
+__pycache__/
+*.pyc
