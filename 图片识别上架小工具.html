@@ -197,7 +197,7 @@
             <span class="hint">字數：<span id="copyCnt">0</span> · 匯出時取純文字（範本不支援 HTML）</span>
           </div>
           <div class="editor-area" id="copyEditor" contenteditable="true" oninput="onCopyEdit()"></div>
-          <div class="editor-note">商品內文圖：詳情圖已按豎向排版放入編輯欄，可直接拖動/刪改</div>
+          <div class="editor-note">商品內文圖：詳情圖已按豎向排版放入編輯欄；詳情圖文字已轉為繁體文案（台灣用語）置於圖片上方，可直接編輯</div>
         </div>
       </div>
     </div>
@@ -532,6 +532,20 @@ async function startRun() {
     $('runState').innerHTML = '<span class="spin"></span>匯總中';
     const summaryPrompt = '根据以下识别数据，为跨境电商上架汇总商品资料。注意：商品型号、品牌都必须以主图/详情图中明确标注的文字为准，不得编造；brand 取识别数据中出现次数最多的品牌/厂商名（含英文名），完全没出现才留空串。输出纯 JSON：{"name":"繁体中文商品名(≤40字,含型号)","brand":"品牌名","copy":"繁体中文商品文案(150字内,无HTML,整合卖点)","params":[["参数","值"]],"colors":["颜色1","颜色2"]}\n主图识别: ' + JSON.stringify(recognition.mains) + '\n详情参数: ' + JSON.stringify(recognition.details);
     recognition.summary = parseJson(await chat([{ role: 'user', content: summaryPrompt }], 1200));
+
+    // 繁體詳情文案：把詳情圖提取的參數與文字轉成台灣用語繁體文案
+    const detailData = Object.entries(recognition.details || {}).map(([f, facts]) => '【' + f + '】' + JSON.stringify(facts)).join('\n');
+    if (detailData) {
+      log('📝 生成繁體詳情圖文案…');
+      $('runState').innerHTML = '<span class="spin"></span>詳情文案中';
+      const detailPrompt = '以下是從商品詳情圖逐張提取的參數與文字信息。請把這些內容整合成一段「繁體中文詳情圖文案」，要求：1) 全部使用台灣常用繁體中文（如：藍牙、音質、續航、充電、耳機），不得出現簡體字；2) 按詳情圖順序分段，每段開頭用【主題】標注（如【產品特點】【技術參數】【包裝清單】）；3) 純文字排版，不用 HTML、不用 JSON、不要前後綴說明；4) 內容必須來自下方數據，不得編造參數。\n詳情圖數據:\n' + detailData;
+      try {
+        recognition.detailCopy = (await chat([{ role: 'user', content: detailPrompt }], 1800)).trim();
+        log('✅ 繁體詳情文案已生成（' + recognition.detailCopy.length + ' 字）');
+      } catch (e2) {
+        log('⚠ 詳情文案生成失敗（' + e2.message.slice(0, 60) + '），文案欄僅保留 AI 賣點文案');
+      }
+    }
     log('✅ 匯總完成' + (recognition.errors.length ? '（跳過批次：' + recognition.errors.join(',') + '）' : ''));
     renderResult();
   } catch (e) {
@@ -575,6 +589,12 @@ function renderResult() {
     p.style.cssText = 'font-size:13px;color:#444;line-height:1.8;margin-bottom:6px;';
     p.textContent = s.copy;
     ed.appendChild(p);
+  }
+  if (recognition.detailCopy) {
+    const d = document.createElement('p');
+    d.style.cssText = 'font-size:13px;color:#333;line-height:1.8;margin:6px 0;white-space:pre-wrap;';
+    d.textContent = recognition.detailCopy;
+    ed.appendChild(d);
   }
   detailFiles.forEach(f => {
     const img = document.createElement('img');
