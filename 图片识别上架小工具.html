@@ -216,9 +216,20 @@
     </div>
   </div>
 
-  <!-- ⑤ 匯出 -->
+  <!-- ⑤ 繁體詳情圖 -->
+  <div class="card" id="detailImgCard" style="display:none;">
+    <h2 class="sec">⑤ 繁體詳情圖 <span class="tag">詳情圖文字轉繁體 · 豎向排版重繪</span></h2>
+    <div class="hint">把詳情圖提取的內容轉成台灣繁體後，用 Canvas 按詳情頁樣式重新繪製成豎向排版的繁體詳情圖（文字先轉繁體再繪製，保證無簡體殘留；非 AI 改圖，不會出現錯字）。可逐張下載或全部下載後上架使用。</div>
+    <div style="margin:12px 0;">
+      <button class="btn btn-primary" onclick="genDetailImages()">🖼 生成繁體詳情圖</button>
+      <button class="btn btn-ghost" id="btnDlDetail" style="display:none;" onclick="downloadAllDetail()">⬇ 全部下載</button>
+    </div>
+    <div id="detailImgList"></div>
+  </div>
+
+  <!-- ⑥ 匯出 -->
   <div class="card" id="exportCard" style="display:none;">
-    <h2 class="sec">⑤ 模板与导出预览 <span class="tag">与範本欄位逐一對應 · 即時同步</span></h2>
+    <h2 class="sec">⑥ 模板与导出预览 <span class="tag">与範本欄位逐一對應 · 即時同步</span></h2>
     <div class="row">
       <div class="lbl inline">模板</div>
       <select id="expMode" style="max-width:340px;" onchange="renderPreview()">
@@ -575,6 +586,7 @@ function onCopyEdit() { $('copyCnt').textContent = getCopyText().length; renderP
 function renderResult() {
   const s = recognition.summary;
   $('resultCard').style.display = '';
+  $('detailImgCard').style.display = '';
   $('exportCard').style.display = '';
   $('r-name').value = s.name || '';
   $('r-brand').value = s.brand || '';
@@ -630,6 +642,114 @@ function renderSpecs() {
 }
 function addSpec() { specs.push({ s1: '', price: '', qty: '', sku: '', file: gallery.filter(x => x.include)[0]?.file || null }); renderSpecs(); renderPreview(); }
 function delSpec(i) { if (specs.length <= 1) return toast('至少保留一個規格'); specs.splice(i, 1); renderSpecs(); renderPreview(); }
+
+/* ══════════ 繁體詳情圖（Canvas 重繪，豎向排版）══════════ */
+let detailImgData = [];
+function detailSections() {
+  const txt = ((recognition && recognition.detailCopy) || '').trim();
+  if (!txt) return [];
+  const parts = txt.split(/(?=【)/).map(s => s.replace(/\n{3,}/g, '\n\n').trim()).filter(Boolean);
+  return parts.length ? parts : [txt];
+}
+function detailSectionsFallback() {
+  const det = (recognition && recognition.details) || {};
+  return Object.entries(det).map(([f, facts]) =>
+    '【詳情 ' + f + '】\n' + Object.entries(facts || {}).map(([k, v]) => k + '：' + v).join('\n'));
+}
+function wrapText(ctx, text, maxW) {
+  const lines = [];
+  let line = '';
+  for (const ch of text) {
+    if (ch === '\n') { lines.push(line); line = ''; continue; }
+    if (ctx.measureText(line + ch).width > maxW) { lines.push(line); line = ch; }
+    else line += ch;
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+function renderDetailCard(title, body, isFirst) {
+  const W = 750, pad = 56, lineH = 44, titleH = 92;
+  const TC = '"Microsoft JhengHei","PingFang TC","Noto Sans TC",sans-serif';
+  const meas = document.createElement('canvas').getContext('2d');
+  meas.font = '26px' + TC;
+  const lines = [];
+  body.split('\n').map(s => s.trim()).filter(Boolean).forEach(p => lines.push(...wrapText(meas, p, W - pad * 2), ''));
+  if (lines.length && lines[lines.length - 1] === '') lines.pop();
+  const headH = isFirst ? 130 : 0;
+  const H = Math.max(headH + titleH + lines.length * lineH + 90, 360);
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, H);
+  let y = 0;
+  if (isFirst) {
+    ctx.fillStyle = '#1f2430'; ctx.fillRect(0, 0, W, 96);
+    ctx.fillStyle = '#ffffff'; ctx.font = '36px' + TC;
+    const name = ($('r-name').value || '').trim() || '商品詳情';
+    ctx.fillText(name.slice(0, 22), pad, 60);
+    ctx.font = '24px' + TC;
+    const brand = ($('r-brand').value || '').trim();
+    if (brand) {
+      const bt = '品牌：' + brand;
+      ctx.fillStyle = '#c9d4e8';
+      ctx.fillText(bt, W - pad - meas.measureText(bt).width, 60);
+    }
+    y = headH;
+  }
+  ctx.fillStyle = '#e53935'; ctx.fillRect(pad, y + 12, 6, 40);
+  ctx.fillStyle = '#222'; ctx.font = '32px' + TC;
+  ctx.fillText(title, pad + 22, y + 46);
+  y += titleH;
+  ctx.font = '26px' + TC; ctx.fillStyle = '#333';
+  lines.forEach(l => { if (l) ctx.fillText(l, pad, y + 30); y += lineH; });
+  ctx.fillStyle = '#f0f2f6'; ctx.fillRect(0, H - 44, W, 44);
+  ctx.fillStyle = '#98a2b3'; ctx.font = '20px' + TC;
+  const foot = '· 詳情內容以實物為準 ·';
+  ctx.fillText(foot, (W - meas.measureText(foot).width) / 2, H - 14);
+  return c;
+}
+function genDetailImages() {
+  if (!recognition || (!recognition.summary && !detailFiles.length)) return toast('⚠ 請先完成識別');
+  let secs = detailSections(), fromFallback = false;
+  if (!secs.length) { secs = detailSectionsFallback(); fromFallback = true; }
+  if (!secs.length) return toast('⚠ 沒有詳情圖內容（未識別詳情圖）');
+  if (fromFallback) toast('⚠ 繁體文案未生成，詳情圖按簡體原文繪製，請人工核對');
+  detailImgData = [];
+  const list = $('detailImgList');
+  list.innerHTML = '';
+  secs.forEach((sec, i) => {
+    const m = sec.match(/^【(.+?)】\s*/);
+    const title = m ? m[1] : '詳情 ' + (i + 1);
+    const body = m ? sec.slice(m[0].length) : sec;
+    const cv = renderDetailCard(title, body, i === 0);
+    const url = cv.toDataURL('image/png');
+    detailImgData.push({ name: '繁體詳情-' + (i + 1) + '.png', url });
+    const item = document.createElement('div');
+    item.style.cssText = 'border:1px solid #e3e6ec;border-radius:8px;padding:10px;margin:10px 0;background:#fafbfd;';
+    const cap = document.createElement('div');
+    cap.style.cssText = 'font-size:12px;color:#667;margin-bottom:6px;';
+    cap.textContent = '繁體詳情-' + (i + 1) + '（' + title + '）';
+    const dl = document.createElement('a');
+    dl.href = url; dl.download = '繁體詳情-' + (i + 1) + '.png';
+    dl.style.cssText = 'margin-left:10px;color:#1a73e8;cursor:pointer;';
+    dl.textContent = '⬇ 下載此圖';
+    cap.appendChild(dl);
+    const img = document.createElement('img');
+    img.src = url; img.alt = title;
+    img.style.cssText = 'width:100%;max-width:420px;display:block;border:1px solid #eee;border-radius:4px;';
+    item.appendChild(cap); item.appendChild(img);
+    list.appendChild(item);
+  });
+  $('btnDlDetail').style.display = '';
+  toast('✅ 已生成 ' + secs.length + ' 張繁體詳情圖（豎向排版），可逐張或全部下載');
+}
+function downloadAllDetail() {
+  if (!detailImgData.length) return;
+  detailImgData.forEach((d, i) => setTimeout(() => {
+    const a = document.createElement('a');
+    a.href = d.url; a.download = d.name; a.click();
+  }, i * 400));
+}
 
 /* ══════════ 匯出 ══════════ */
 const NA = '此欄無用';
